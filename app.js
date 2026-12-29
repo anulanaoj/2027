@@ -89,6 +89,7 @@ const idbOpen=()=>new Promise((ok,no)=>{const r=indexedDB.open("planner",1);r.on
 const idbGet=async k=>{const db=await idbOpen();return new Promise((ok,no)=>{const q=db.transaction("kv").objectStore("kv").get(k);q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)})};
 const idbSet=async(k,v)=>{const db=await idbOpen();return new Promise((ok,no)=>{const t=db.transaction("kv","readwrite");t.objectStore("kv").put(v,k);t.oncomplete=ok;t.onerror=()=>no(t.error)})};
 function local(){
+  const storageWarning="This browser is not keeping data for this page. Allow site data in Brave's settings, or use Download backup.";
   const read=t=>{try{return JSON.parse(t)||{}}catch(e){return {}}};
   const inFile=read(document.getElementById("data").textContent);
   let inBrowser={};try{inBrowser=read(localStorage.getItem("planner-desktop"))}catch(e){}
@@ -103,8 +104,8 @@ function local(){
     if(!await allowed(handle)){say("Press “Save to file” once to allow automatic saving.");return}
     const w=await handle.createWritable();await w.write(await page());await w.close();say("Saved to the file.")})
     .catch(()=>say("Could not write the file. Press “Save to file” again."));
-  const write=()=>{at=Date.now();try{localStorage.setItem("planner-desktop",JSON.stringify({at,items}))}catch(e){}
-    if(handle)toFile();else say(window.showSaveFilePicker?"Not in the file yet. Press “Save to file”.":"Saved in this browser.")};
+  const write=()=>{at=Date.now();let stored=true;try{localStorage.setItem("planner-desktop",JSON.stringify({at,items}))}catch(e){stored=false}
+    if(handle)toFile();else say(!stored?storageWarning:window.showSaveFilePicker?"Not in the file yet. Press “Save to file”.":"Saved in this browser.")};
   save=write;remove=write;
   const btn=$("file");btn.hidden=false;
   if(!window.showSaveFilePicker)btn.textContent="Download backup";
@@ -118,11 +119,13 @@ function local(){
       }
       toFile();
     } else {
-      const link=el("a",{href:URL.createObjectURL(new Blob([await page()],{type:"text/html"})),download:"planner-desktop.html"});
+      let html;try{html=await page()}catch(e){say("Could not build the backup. Open the planner from its https address, not from a folder on disk.");return}
+      const link=el("a",{href:URL.createObjectURL(new Blob([html],{type:"text/html"})),download:"planner-desktop.html"});
       link.click();say("Backup downloaded. Your progress is also saved in this browser.");
     }
   };
   say(window.showSaveFilePicker?"To keep changes in the file, press “Save to file”.":"Progress is saved in this browser.");render();
+  try{localStorage.setItem("planner-check","1");localStorage.removeItem("planner-check")}catch(e){say(storageWarning)}
   if(window.showSaveFilePicker)idbGet("handle").then(async h=>{
     if(!h)return;handle=h;
     say(await allowed(h)?"Changes save to your file automatically.":"Press “Save to file” once to allow automatic saving.");

@@ -71,11 +71,23 @@ function render(){
 }
 
 // Fetches the split assets so the saved copy has no external files. Needs the page served over http(s).
+// Skips any asset that is already inlined, so a saved copy can be re-saved when opened from disk.
 async function bundle(){
-  const [css,js]=await Promise.all(["styles.css","app.js"].map(f=>fetch(f).then(r=>{if(!r.ok)throw new Error(f);return r.text()})));
-  return source.replace(/<link[^>]*href="styles.css"[^>]*>/,()=>"<style>\n"+css+"</style>")
-    .replace(/<script[^>]*src="app.js"[^>]*><\/script>/,()=>"<script>\n"+js+"<\/script>");
+  let html=source;
+  if(/<link[^>]*href="styles.css"/.test(html)){
+    const css=await fetch("styles.css").then(r=>{if(!r.ok)throw new Error("styles.css");return r.text()});
+    html=html.replace(/<link[^>]*href="styles.css"[^>]*>/,()=>"<style>\n"+css+"</style>");
+  }
+  if(/<script[^>]*src="app.js"/.test(html)){
+    const js=await fetch("app.js").then(r=>{if(!r.ok)throw new Error("app.js");return r.text()});
+    html=html.replace(/<script[^>]*src="app.js"[^>]*><\/script>/,()=>"<script>\n"+js+"<\/script>");
+  }
+  return html;
 }
+// Keeps the chosen file handle across reloads so changes can be written without picking the file again.
+const idbOpen=()=>new Promise((ok,no)=>{const r=indexedDB.open("planner",1);r.onupgradeneeded=()=>r.result.createObjectStore("kv");r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const idbGet=async k=>{const db=await idbOpen();return new Promise((ok,no)=>{const q=db.transaction("kv").objectStore("kv").get(k);q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error)})};
+const idbSet=async(k,v)=>{const db=await idbOpen();return new Promise((ok,no)=>{const t=db.transaction("kv","readwrite");t.objectStore("kv").put(v,k);t.oncomplete=ok;t.onerror=()=>no(t.error)})};
 function local(){
   const read=t=>{try{return JSON.parse(t)||{}}catch(e){return {}}};
   const inFile=read(document.getElementById("data").textContent);
@@ -86,7 +98,10 @@ function local(){
   const page=async()=>{const json=JSON.stringify({at,items}).replace(/</g,"\\u003c");
     const html=await bundle();
     return html.replace(/(<script type="application\/json" id="data">)[\s\S]*?(<\/script>)/,(m,a,b)=>a+json+b)};
-  const toFile=()=>queue=queue.then(async()=>{const w=await handle.createWritable();await w.write(await page());await w.close();say("Saved to the file.")})
+  const allowed=async h=>(await h.queryPermission({mode:"readwrite"}))==="granted";
+  const toFile=()=>queue=queue.then(async()=>{
+    if(!await allowed(handle)){say("Press “Save to file” once to allow automatic saving.");return}
+    const w=await handle.createWritable();await w.write(await page());await w.close();say("Saved to the file.")})
     .catch(()=>say("Could not write the file. Press “Save to file” again."));
   const write=()=>{at=Date.now();try{localStorage.setItem("planner-desktop",JSON.stringify({at,items}))}catch(e){}
     if(handle)toFile();else say("Not in the file yet. Press “Save to file”.")};
@@ -94,7 +109,12 @@ function local(){
   const btn=$("file");btn.hidden=false;
   btn.onclick=async()=>{
     if(window.showSaveFilePicker){
-      try{handle=await showSaveFilePicker({suggestedName:"planner-desktop.html",types:[{accept:{"text/html":[".html"]}}]})}catch(e){return}
+      if(!handle){
+        try{handle=await showSaveFilePicker({suggestedName:"planner-desktop.html",types:[{accept:{"text/html":[".html"]}}]})}catch(e){return}
+        await idbSet("handle",handle);
+      } else if(!await allowed(handle)&&(await handle.requestPermission({mode:"readwrite"}))!=="granted"){
+        say("Permission was not granted. Press “Save to file” to try again.");return;
+      }
       toFile();
     } else {
       const link=el("a",{href:URL.createObjectURL(new Blob([await page()],{type:"text/html"})),download:"planner-desktop.html"});
@@ -102,6 +122,10 @@ function local(){
     }
   };
   say("To keep changes in the file, press “Save to file”.");render();
+  if(window.showSaveFilePicker)idbGet("handle").then(async h=>{
+    if(!h)return;handle=h;
+    say(await allowed(h)?"Changes save to your file automatically.":"Press “Save to file” once to allow automatic saving.");
+  }).catch(()=>{});
 }
 async function start(){
   const h=location.hash.slice(1); if(["year","month","week","day"].includes(h))view=h;

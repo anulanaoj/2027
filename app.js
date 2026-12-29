@@ -104,9 +104,10 @@ function local(){
     const w=await handle.createWritable();await w.write(await page());await w.close();say("Saved to the file.")})
     .catch(()=>say("Could not write the file. Press “Save to file” again."));
   const write=()=>{at=Date.now();try{localStorage.setItem("planner-desktop",JSON.stringify({at,items}))}catch(e){}
-    if(handle)toFile();else say("Not in the file yet. Press “Save to file”.")};
+    if(handle)toFile();else say(window.showSaveFilePicker?"Not in the file yet. Press “Save to file”.":"Saved in this browser.")};
   save=write;remove=write;
   const btn=$("file");btn.hidden=false;
+  if(!window.showSaveFilePicker)btn.textContent="Download backup";
   btn.onclick=async()=>{
     if(window.showSaveFilePicker){
       if(!handle){
@@ -118,10 +119,10 @@ function local(){
       toFile();
     } else {
       const link=el("a",{href:URL.createObjectURL(new Blob([await page()],{type:"text/html"})),download:"planner-desktop.html"});
-      link.click();say("Downloaded a new copy. Replace your old file with it.");
+      link.click();say("Backup downloaded. Your progress is also saved in this browser.");
     }
   };
-  say("To keep changes in the file, press “Save to file”.");render();
+  say(window.showSaveFilePicker?"To keep changes in the file, press “Save to file”.":"Progress is saved in this browser.");render();
   if(window.showSaveFilePicker)idbGet("handle").then(async h=>{
     if(!h)return;handle=h;
     say(await allowed(h)?"Changes save to your file automatically.":"Press “Save to file” once to allow automatic saving.");
